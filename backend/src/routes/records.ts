@@ -4,8 +4,38 @@ import { CreateRecordInput, RecordType, UpdateRecordInput } from '../types';
 
 const VALID_TYPES: RecordType[] = ['ambulance', 'doctor'];
 
+// Only these fields may ever be written by a client. Anything else in the
+// request body (e.g. "id", "createdAt", "updatedAt") is silently dropped
+// rather than being spread onto the stored record.
+const UPDATABLE_FIELDS = ['type', 'title', 'description', 'location', 'imageUrl'] as const;
+
 function isValidType(value: unknown): value is RecordType {
   return typeof value === 'string' && VALID_TYPES.includes(value as RecordType);
+}
+
+/** Strips any field not in UPDATABLE_FIELDS out of an arbitrary request body. */
+function pickUpdatableFields(body: Record<string, unknown>): Partial<UpdateRecordInput> {
+  const picked: Partial<UpdateRecordInput> = {};
+  for (const field of UPDATABLE_FIELDS) {
+    if (body[field] !== undefined) {
+      (picked as Record<string, unknown>)[field] = body[field];
+    }
+  }
+  return picked;
+}
+
+/**
+ * Parses a query-string pagination param (page/limit).
+ * Returns `undefined` when the param wasn't supplied, the parsed positive
+ * integer when valid, or `null` when supplied but invalid.
+ */
+function parsePositiveIntParam(value: unknown): number | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.trim() === '') return null;
+  if (!/^\d+$/.test(value.trim())) return null;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) return null;
+  return n;
 }
 
 /**
@@ -78,9 +108,19 @@ export function createRecordsRouter(store: RecordStore): Router {
       return res.status(400).json({ error: `"type" must be one of: ${VALID_TYPES.join(', ')}` });
     }
 
+    const parsedPage = parsePositiveIntParam(page);
+    if (parsedPage === null) {
+      return res.status(400).json({ error: '"page" must be a positive integer' });
+    }
+
+    const parsedLimit = parsePositiveIntParam(limit);
+    if (parsedLimit === null) {
+      return res.status(400).json({ error: '"limit" must be a positive integer' });
+    }
+
     const result = store.list({
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
+      page: parsedPage,
+      limit: parsedLimit,
       type: type as RecordType | undefined,
       search: typeof search === 'string' ? search : undefined,
     });
@@ -110,12 +150,22 @@ export function createRecordsRouter(store: RecordStore): Router {
 
   // PUT /api/records/:id
   router.put('/:id', (req: Request, res: Response) => {
-    const errors = validateUpdateInput(req.body ?? {});
+    // Drop anything that isn't an updatable field (e.g. "id", "createdAt")
+    // before validating or persisting, so clients can never overwrite them.
+    const updateInput = pickUpdatableFields(req.body ?? {});
+
+    if (Object.keys(updateInput).length === 0) {
+      return res
+        .status(400)
+        .json({ error: 'Request body must include at least one field to update' });
+    }
+
+    const errors = validateUpdateInput(updateInput);
     if (errors.length > 0) {
       return res.status(400).json({ error: 'Validation failed', details: errors });
     }
 
-    const updated = store.update(req.params.id, req.body as UpdateRecordInput);
+    const updated = store.update(req.params.id, updateInput);
     if (!updated) {
       return res.status(404).json({ error: 'Record not found' });
     }

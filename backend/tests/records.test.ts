@@ -60,6 +60,34 @@ describe('/api/records', () => {
 
       expect(res.status).toBe(400);
     });
+
+    it('rejects a non-numeric page param', async () => {
+      const app = createApp(new RecordStore(makeRecords(3)));
+      const res = await request(app).get('/api/records?page=abc');
+
+      expect(res.status).toBe(400);
+    });
+
+    it('rejects a negative page param', async () => {
+      const app = createApp(new RecordStore(makeRecords(3)));
+      const res = await request(app).get('/api/records?page=-1');
+
+      expect(res.status).toBe(400);
+    });
+
+    it('rejects a zero or negative limit param', async () => {
+      const app = createApp(new RecordStore(makeRecords(3)));
+      const res = await request(app).get('/api/records?limit=0');
+
+      expect(res.status).toBe(400);
+    });
+
+    it('rejects a non-integer limit param', async () => {
+      const app = createApp(new RecordStore(makeRecords(3)));
+      const res = await request(app).get('/api/records?limit=2.5');
+
+      expect(res.status).toBe(400);
+    });
   });
 
   describe('GET /api/records/:id', () => {
@@ -134,6 +162,37 @@ describe('/api/records', () => {
     it('rejects an invalid update payload', async () => {
       const app = createApp(new RecordStore(makeRecords(1)));
       const res = await request(app).put('/api/records/1').send({ title: '' });
+
+      expect(res.status).toBe(400);
+    });
+
+    it('rejects an empty update payload', async () => {
+      const app = createApp(new RecordStore(makeRecords(1)));
+      const res = await request(app).put('/api/records/1').send({});
+
+      expect(res.status).toBe(400);
+    });
+
+    it('ignores immutable fields like id and createdAt in the request body', async () => {
+      const app = createApp(new RecordStore(makeRecords(1)));
+      const res = await request(app)
+        .put('/api/records/1')
+        .send({ id: 'hacked-id', createdAt: '1999-01-01T00:00:00.000Z', title: 'Legit update' });
+
+      expect(res.status).toBe(200);
+      expect(res.body.id).toBe('1');
+      expect(res.body.createdAt).not.toBe('1999-01-01T00:00:00.000Z');
+      expect(res.body.title).toBe('Legit update');
+    });
+  });
+
+  describe('malformed request bodies', () => {
+    it('returns 400 for unparsable JSON instead of a 500', async () => {
+      const app = createApp(new RecordStore([]));
+      const res = await request(app)
+        .post('/api/records')
+        .set('Content-Type', 'application/json')
+        .send('{ this is not valid json');
 
       expect(res.status).toBe(400);
     });

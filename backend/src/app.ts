@@ -29,9 +29,15 @@ export function createApp(store: RecordStore = new RecordStore()): Express {
   // Centralised error handler
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+    // express.json() rejects unparsable bodies with a SyntaxError before a
+    // route handler ever runs; that's a client mistake, not a server fault.
+    if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
+      return res.status(400).json({ error: 'Malformed JSON in request body' });
+    }
+
     // eslint-disable-next-line no-console
     console.error(err);
-    res.status(500).json({ error: 'Internal server error' });
+    return res.status(500).json({ error: 'Internal server error' });
   });
 
   return app;
